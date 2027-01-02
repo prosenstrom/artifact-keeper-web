@@ -58,7 +58,12 @@ vi.mock("@/lib/constants/token", () => ({
 }));
 vi.mock("@/lib/api/service-accounts", () => ({}));
 vi.mock("@/components/common/repo-selector-form", () => ({
-  RepoSelectorForm: () => <div data-testid="repo-selector-form" />,
+  RepoSelectorForm: ({ preview, onPendingLabelChange }: any) => (
+    <div data-testid="repo-selector-form" data-has-preview={String(!!preview)}>
+      <button type="button" onClick={() => onPendingLabelChange(true)}>type label</button>
+      <button type="button" onClick={() => onPendingLabelChange(false)}>add label</button>
+    </div>
+  ),
 }));
 
 import { TokenCreateForm } from "@/components/common/token-create-form";
@@ -352,6 +357,23 @@ describe("TokenCreateForm", () => {
     expect(screen.getByText("Repository Access")).toBeInTheDocument();
   });
 
+  it("hands the selector form the preview it was given, and none without one (#1333)", () => {
+    const props = {
+      showRepoSelector: true,
+      repoSelector: { match_formats: ["npm"] },
+      onRepoSelectorChange: vi.fn(),
+    };
+    const { unmount } = render(
+      <TokenCreateForm
+        {...defaultProps({ ...props, repoSelectorPreview: vi.fn() })}
+      />
+    );
+    expect(screen.getByTestId("repo-selector-form").dataset.hasPreview).toBe("true");
+    unmount();
+    render(<TokenCreateForm {...defaultProps(props)} />);
+    expect(screen.getByTestId("repo-selector-form").dataset.hasPreview).toBe("false");
+  });
+
   it("hides RepoSelectorForm when showRepoSelector is false", () => {
     render(<TokenCreateForm {...defaultProps({ showRepoSelector: false })} />);
     expect(screen.queryByTestId("repo-selector-form")).not.toBeInTheDocument();
@@ -426,5 +448,27 @@ describe("TokenCreateForm", () => {
     expect(
       notice.compareDocumentPosition(cancel) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+  });
+
+  it("does not submit while a repository label is typed but not added (#1392)", () => {
+    const props = defaultProps({
+      name: "ci",
+      scopes: ["read:artifacts"],
+      showRepoSelector: true,
+      repoSelector: {},
+      onRepoSelectorChange: vi.fn(),
+    });
+    const { container } = render(<TokenCreateForm {...props} />);
+    const submit = container.querySelector("button[type=submit]")!;
+
+    fireEvent.click(screen.getByText("type label"));
+    expect(submit).toBeDisabled();
+    fireEvent.submit(container.querySelector("form")!);
+    expect(props.onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("add label"));
+    expect(submit).toBeEnabled();
+    fireEvent.submit(container.querySelector("form")!);
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
   });
 });

@@ -610,7 +610,13 @@ type QueryMap = {
   connections?: { data?: ListConnectionsResult; isLoading?: boolean };
   migrations?: { data?: ListMigrationsResult; isLoading?: boolean };
   items?: { data?: ListItemsResult; isLoading?: boolean };
-  sourceRepos?: { data?: unknown; isLoading?: boolean };
+  sourceRepos?: {
+    data?: unknown;
+    isLoading?: boolean;
+    isError?: boolean;
+    error?: unknown;
+    refetch?: () => void;
+  };
   report?: { data?: unknown; isLoading?: boolean };
   assessment?: { data?: unknown; isLoading?: boolean };
 };
@@ -1093,6 +1099,21 @@ describe("MigrationPage — migrations tab and status mutations", () => {
     expect(capturedMutations.startMig.mutate).toHaveBeenCalledWith("ready-1");
   });
 
+  it("offers Delete but no Start for a finished assessment (#1421)", async () => {
+    configureQueries({
+      connections: { data: [makeConnection()], isLoading: false },
+      migrations: {
+        data: { items: [makeJob({ status: "ready", job_type: "assessment" })], pagination: {} },
+        isLoading: false,
+      },
+    });
+    await renderPage();
+    await switchToJobsTab();
+    const table = within(screen.getByRole("table"));
+    expect(table.queryByTestId("icon-Play")).toBeNull();
+    expect(table.getByTestId("icon-Trash2")).toBeInTheDocument();
+  });
+
   it("Start All fires only the pending and ready jobs", async () => {
     configureQueries({
       connections: { data: [makeConnection()], isLoading: false },
@@ -1103,6 +1124,7 @@ describe("MigrationPage — migrations tab and status mutations", () => {
             makeJob({ id: "j2", status: "running", config: { include_users: true } }),
             makeJob({ id: "j3", status: "pending" }),
             makeJob({ id: "j4", status: "completed" }),
+            makeJob({ id: "j5", status: "ready", job_type: "assessment" }),
           ],
           pagination: {},
         },
@@ -1588,6 +1610,24 @@ describe("MigrationPage — feature parity (#520)", () => {
     expect(payload.config.exclude_paths).toEqual(["**/snapshots/**"]);
   });
 
+  it("says that the source repositories could not be loaded and offers a retry (#1510)", async () => {
+    const refetch = vi.fn();
+    configureQueries({
+      connections: { data: [makeConnection({ id: "conn-A", name: "AlphaConn" })] },
+      sourceRepos: { isError: true, error: { message: "Internal server error" }, refetch },
+    });
+    await renderPage();
+    await switchToJobsTab();
+    openMigForm();
+    await act(async () =>
+      fireEvent.click(screen.getByTestId("select-item-conn-A")),
+    );
+    expect(screen.queryByText("No repositories found for this connection.")).toBeNull();
+    expect(screen.getByText(/could not be loaded: Internal server error/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Retry"));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
   it("lets the operator pick include repositories from the source list", async () => {
     configureQueries({
       connections: { data: [makeConnection({ id: "conn-A", name: "AlphaConn" })] },
@@ -2005,6 +2045,7 @@ describe("MigrationPage — feature parity (#520)", () => {
     job.status = "assessing";
     view.rerender(<Page />);
     expect(screen.getByText("Assessment in progress.")).toBeInTheDocument();
+    expect(screen.queryByText("Est. Duration")).not.toBeInTheDocument();
     expect(screen.queryByText("0 on source")).not.toBeInTheDocument();
 
     job.status = "ready";
@@ -2012,6 +2053,7 @@ describe("MigrationPage — feature parity (#520)", () => {
     assessment.warnings = ["Group lists unavailable on the source"];
     view.rerender(<Page />);
     expect(screen.getByText("0 on source")).toBeInTheDocument();
+    expect(screen.getByText("Est. Duration")).toBeInTheDocument();
     expect(screen.getByText("Group lists unavailable on the source")).toBeInTheDocument();
     expect(screen.getByText(/blocker-x/)).toBeInTheDocument();
     const requestedStates = mockUseQuery.mock.calls.flatMap(([opts]) => {

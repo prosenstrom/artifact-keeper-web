@@ -26,7 +26,7 @@ import { toast } from "sonner";
 
 import { HistoryCoverage } from "@/components/common/history-coverage";
 import { migrationApi } from "@/lib/api/migration";
-import { mutationErrorToast } from "@/lib/error-utils";
+import { mutationErrorToast, toUserMessage } from "@/lib/error-utils";
 import { formatBytes } from "@/lib/utils";
 import type {
   AuthType,
@@ -159,8 +159,12 @@ function jobScope(job: MigrationJob): string {
   return `${repos[0]} and ${others} other repo${others > 1 ? "s" : ""}`;
 }
 
+/**
+ * The server would start the transfer of an assessment too, but one is only
+ * made to look at the source (#1421).
+ */
 function isStartable(job: MigrationJob): boolean {
-  return job.status === "pending" || job.status === "ready";
+  return job.job_type !== "assessment" && (job.status === "pending" || job.status === "ready");
 }
 
 function requestsIdentityImport(config: MigrationConfig): boolean {
@@ -459,12 +463,14 @@ export default function MigrationPage() {
   const {
     data: connections = [],
     isLoading: connectionsLoading,
+    error: connectionsError,
+    refetch: refetchConnections,
   } = useQuery({
     queryKey: ["migration", "connections"],
     queryFn: () => migrationApi.listConnections(),
   });
 
-  const { data: migrationsData, isLoading: migrationsLoading } = useQuery({
+  const { data: migrationsData, isLoading: migrationsLoading, error: migrationsError, refetch: refetchMigrations } = useQuery({
     queryKey: ["migration", "jobs"],
     queryFn: () => migrationApi.listMigrations({ per_page: 100 }),
     refetchInterval: (q) =>
@@ -475,7 +481,7 @@ export default function MigrationPage() {
   const migrations = migrationsData?.items ?? [];
   const detailJob = migrations.find((j) => j.id === detailJobId) ?? null;
 
-  const { data: detailItems } = useQuery({
+  const { data: detailItems, error: itemsError, refetch: refetchItems } = useQuery({
     queryKey: ["migration", "items", detailJob?.id],
     queryFn: () =>
       migrationApi.listMigrationItems(detailJob!.id, { per_page: 100 }),
@@ -487,7 +493,14 @@ export default function MigrationPage() {
   // Source repositories for the selected connection — powers the include-repos
   // picker in the Create Migration dialog. Only fetched once a connection is
   // chosen and the dialog is open.
-  const { data: sourceRepos = [] } = useQuery({
+  const {
+    data: sourceRepos = [],
+    isLoading: sourceReposLoading,
+    isError: sourceReposFailed,
+    error: sourceReposError,
+    isFetching: sourceReposFetching,
+    refetch: refetchSourceRepos,
+  } = useQuery({
     queryKey: ["migration", "source-repos", migForm.source_connection_id],
     queryFn: () =>
       migrationApi.listSourceRepositories(migForm.source_connection_id),
@@ -1055,7 +1068,7 @@ export default function MigrationPage() {
               <TooltipContent>Cancel</TooltipContent>
             </Tooltip>
           )}
-          {(TERMINAL_STATUSES.has(j.status) || j.status === "pending") && (
+          {(TERMINAL_STATUSES.has(j.status) || j.status === "pending" || j.status === "ready") && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -1247,7 +1260,7 @@ export default function MigrationPage() {
             </Button>
           </div>
 
-          {connections.length === 0 && !connectionsLoading ? (
+          {connections.length === 0 && !connectionsLoading && !connectionsError ? (
             <EmptyState
               icon={Database}
               title="No connections"
@@ -1264,6 +1277,8 @@ export default function MigrationPage() {
               columns={connColumns}
               data={connections}
               loading={connectionsLoading}
+              error={connectionsError}
+              onRetry={refetchConnections}
               rowKey={(c) => c.id}
               emptyMessage="No connections found."
             />
@@ -1310,7 +1325,7 @@ export default function MigrationPage() {
             </p>
           )}
 
-          {migrations.length === 0 && !migrationsLoading ? (
+          {migrations.length === 0 && !migrationsLoading && !migrationsError ? (
             <EmptyState
               icon={ArrowRight}
               title="No migration jobs"
@@ -1330,6 +1345,8 @@ export default function MigrationPage() {
               columns={migColumns}
               data={migrations}
               loading={migrationsLoading}
+              error={migrationsError}
+              onRetry={refetchMigrations}
               rowKey={(j) => j.id}
               emptyMessage="No migration jobs found."
             />
@@ -1638,11 +1655,30 @@ export default function MigrationPage() {
                       );
                     })}
                 </div>
+              ) : sourceReposFailed ? (
+                <div role="alert" className="flex items-center justify-between gap-2 text-xs text-destructive">
+                  <span>
+                    The repositories of this connection could not be loaded:{" "}
+                    {toUserMessage(sourceReposError, "unknown error")}. Test the
+                    connection on the Connections tab.
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={sourceReposFetching}
+                    onClick={() => refetchSourceRepos()}
+                  >
+                    Retry
+                  </Button>
+                </div>
               ) : (
                 <p className="text-xs text-muted-foreground italic">
-                  {migForm.source_connection_id
-                    ? "No repositories found for this connection."
-                    : "No connection selected."}
+                  {!migForm.source_connection_id
+                    ? "No connection selected."
+                    : sourceReposLoading
+                      ? "Loading repositories..."
+                      : "No repositories found for this connection."}
                 </p>
               )}
             </div>
@@ -2112,7 +2148,9 @@ export default function MigrationPage() {
               <DataTable
                 columns={itemColumns}
                 data={detailItems?.items ?? []}
-                loading={!detailItems}
+                loading={!detailItems && !itemsError}
+                error={itemsError}
+                onRetry={refetchItems}
                 rowKey={(i) => i.id}
                 emptyMessage="No items."
               />

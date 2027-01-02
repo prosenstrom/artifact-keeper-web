@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,7 +18,10 @@ import {
 } from "@/components/ui/select";
 import { SCOPES, EXPIRY_OPTIONS } from "@/lib/constants/token";
 import type { RepoSelector } from "@/lib/api/service-accounts";
-import { RepoSelectorForm } from "@/components/common/repo-selector-form";
+import {
+  RepoSelectorForm,
+  type RepoSelectorPreview,
+} from "@/components/common/repo-selector-form";
 import {
   ARTIFACT_READ_SCOPE,
   EMPTY_SCOPES_HINT,
@@ -47,6 +50,8 @@ interface TokenCreateFormProps {
   showRepoSelector?: boolean;
   repoSelector?: RepoSelector;
   onRepoSelectorChange?: (selector: RepoSelector) => void;
+  /** The selector preview the caller may use, none hides the Preview button */
+  repoSelectorPreview?: RepoSelectorPreview;
   /** Extra content shown below the scopes, above the actions. */
   notice?: ReactNode;
 }
@@ -69,8 +74,10 @@ export function TokenCreateForm({
   showRepoSelector = false,
   repoSelector,
   onRepoSelectorChange,
+  repoSelectorPreview,
   notice,
 }: TokenCreateFormProps) {
+  const [labelPending, setLabelPending] = useState(false);
   const toggleScope = (scope: string) => {
     onScopesChange(
       scopes.includes(scope)
@@ -98,7 +105,7 @@ export function TokenCreateForm({
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (noScopes) return;
+          if (noScopes || labelPending) return;
           onSubmit();
         }}
       >
@@ -182,6 +189,8 @@ export function TokenCreateForm({
             <RepoSelectorForm
               value={repoSelector}
               onChange={onRepoSelectorChange}
+              preview={repoSelectorPreview}
+              onPendingLabelChange={setLabelPending}
             />
           </div>
         )}
@@ -192,7 +201,7 @@ export function TokenCreateForm({
           </Button>
           <Button
             type="submit"
-            disabled={isPending || !name || noScopes}
+            disabled={isPending || !name || noScopes || labelPending}
             aria-describedby={noScopes ? "token-form-scopes-hint" : undefined}
           >
             {isPending ? "Creating..." : submitLabel}

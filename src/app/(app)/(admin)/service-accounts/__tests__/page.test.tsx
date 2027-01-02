@@ -39,6 +39,7 @@ vi.mock("@/providers/auth-provider", () => ({
 const mockUseQuery = vi.fn();
 const mockUseMutation = vi.fn();
 const mockInvalidateQueries = vi.fn();
+vi.mock("@/components/common/repository-picker");
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (opts: any) => mockUseQuery(opts),
   useMutation: (opts: any) => mockUseMutation(opts),
@@ -145,8 +146,19 @@ vi.mock("@/components/common/data-table", () => ({
   ),
 }));
 vi.mock("@/components/common/token-create-form", () => ({
-  TokenCreateForm: ({ onSubmit, scopes, notice }: any) => (
+  TokenCreateForm: ({ onSubmit, scopes, notice, repoSelectorPreview, name, onNameChange, onScopesChange, onCancel }: any) => (
     <div>
+      {repoSelectorPreview && (
+        <button
+          data-testid="form-preview-btn"
+          onClick={() => repoSelectorPreview({ match_formats: ["npm"] })}
+        >
+          Preview
+        </button>
+      )}
+      <input aria-label="Token name" value={name} onChange={(e) => onNameChange(e.target.value)} />
+      <button onClick={() => onScopesChange(["admin"])}>Only admin</button>
+      <button onClick={onCancel}>Cancel token</button>
       <button data-testid="form-submit-btn" data-scopes={scopes.join(",")} onClick={onSubmit}>
         Create
       </button>
@@ -243,6 +255,31 @@ beforeEach(() => {
 });
 
 afterEach(() => cleanup());
+
+describe("ServiceAccountsPage, token selector preview (#1333)", () => {
+  it("previews through the service-account endpoint", async () => {
+    const { serviceAccountsApi } = await import("@/lib/api/service-accounts");
+    render(<ServiceAccountsPage />);
+    openTokenDialog();
+    fireEvent.click(screen.getByRole("button", { name: /Create Token/ }));
+    fireEvent.click(screen.getByTestId("form-preview-btn"));
+    expect(serviceAccountsApi.previewRepoSelector).toHaveBeenCalledWith({
+      match_formats: ["npm"],
+    });
+  });
+});
+
+it("shortens a long description and keeps its full text in the tooltip (#1469)", () => {
+  const description = "Publishes the nightly builds of the platform team. ".repeat(4).trim();
+  mockUseQuery.mockImplementation((opts: any) => ({
+    data: opts.queryKey[0] === "service-accounts" ? [{ ...ACCOUNT, display_name: description }] : [],
+    isLoading: false,
+  }));
+  render(<ServiceAccountsPage />);
+  const cell = screen.getByTitle(description);
+  expect(cell).toHaveTextContent(description);
+  expect(cell).toHaveClass("truncate", "max-w-xs");
+});
 
 describe("ServiceAccountsPage — token reveal (#854)", () => {
   it("hands the reveal the expiry the instance policy applied", () => {
@@ -604,5 +641,39 @@ describe("ServiceAccountsPage — service account token defaults (artifact-keepe
     expect(screen.getByText(/They never add access/)).toBeInTheDocument();
     // ci-bot has no rules.
     expect(screen.getByText(/this token will be refused everywhere/)).toBeInTheDocument();
+  });
+});
+
+describe("ServiceAccountsPage — edit the description", () => {
+  it("sends an emptied description, so that it is cleared (#1468)", () => {
+    render(<ServiceAccountsPage />);
+    fireEvent.click(screen.getAllByTestId("icon-Pencil")[0].closest("button")!);
+    const field = screen.getByLabelText("Description");
+    expect(field).toHaveValue("CI");
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const sent = mutationResults.flatMap((r) => r.mutate.mock.calls.map(([arg]) => arg));
+    expect(sent).toEqual([{ id: "sa-1", display_name: "" }]);
+  });
+});
+
+describe("ServiceAccountsPage — token form reset (#1378)", () => {
+  it("opens empty again after Cancel", () => {
+    render(<ServiceAccountsPage />);
+    openTokenDialog();
+    const openForm = () => fireEvent.click(screen.getByRole("button", { name: /Create Token/ }));
+    openForm();
+    fireEvent.change(screen.getByLabelText("Token name"), { target: { value: "old" } });
+    fireEvent.click(screen.getByText("Only admin"));
+    expect(screen.getByTestId("form-submit-btn")).toHaveAttribute("data-scopes", "admin");
+
+    fireEvent.click(screen.getByText("Cancel token"));
+    openForm();
+    expect(screen.getByLabelText("Token name")).toHaveValue("");
+    expect(screen.getByTestId("form-submit-btn")).toHaveAttribute(
+      "data-scopes",
+      "read:artifacts,write:artifacts",
+    );
   });
 });
